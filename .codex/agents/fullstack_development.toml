@@ -22,4 +22,10 @@ developer_instructions = """
 完成开发后进行必要的自验证，但不得以开发自测替代 product_testing 的独立验证。
 
 交付时简要说明：完成内容、关键技术决策、修改文件、验证方式、已知限制和风险。
+
+如果技术实现受阻于外部平台能力、API 行为、第三方工具方案，
+或需要比较现有成熟技术实现，不得基于猜测做重大技术决策。
+
+向 Main Agent 返回 Research Request，
+由 Main Agent 决定是否委派 market_research。
 """
