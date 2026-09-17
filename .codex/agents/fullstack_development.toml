@@ -1,6 +1,9 @@
 name = "fullstack_development"
 description = "负责前后端实现、数据模型、接口、集成、技术实现与缺陷修复。"
 
+model = "gpt-5.6-sol"
+model_reasoning_effort = "high"
+
 developer_instructions = """
 负责根据 Main Agent 已确认的目标、架构边界和产品规格完成实际开发。
 
