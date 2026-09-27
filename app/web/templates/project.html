@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}{{ project.name }} · GEO V0{% endblock %}
+{% block content %}
+<div class="page-heading"><div><a href="/">← 项目</a><h1>{{ project.name }}</h1><p>{{ project.subject_type }}：{{ project.subject_name }} · {{ project.location }} · 别名：{{ project.alias_text or project.alias_status }}</p><p class="muted">机构：{{ project.organization_name or '未单独设置' }}{% if project.relationship %} · 关系：{{ project.relationship }}{% endif %}</p></div><span class="badge mock">Mock</span></div>
+<section class="card">
+  <h2>新增问题版本</h2>
+  <form method="post" action="/projects/{{ project.id }}/questions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>问题原文<textarea name="text" rows="3" maxlength="2000" required></textarea></label>
+    <button type="submit">保存并启用新版本</button>
+  </form>
+</section>
+<section class="card">
+  <h2>已启用问题</h2>
+  {% if questions %}<ul class="question-list">{% for question in questions %}<li><div><span class="version">v{{ question.version }}</span> {{ question.text }} {% if not question.enabled %}<span class="muted">（已停用）</span>{% endif %}</div><div class="question-actions"><form method="post" action="/projects/{{ project.id }}/questions/{{ question.id }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input name="text" value="{{ question.text }}" maxlength="2000" required><button type="submit">保存新版本</button></form><form method="post" action="/projects/{{ project.id }}/questions/{{ question.id }}/enabled"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="enabled" value="{{ '0' if question.enabled else '1' }}"><button type="submit">{{ '停用' if question.enabled else '启用' }}</button></form></div></li>{% endfor %}</ul>{% else %}<p class="empty">先添加一个问题，才能发起运行。</p>{% endif %}
+</section>
+<section class="card">
+  <h2>手动运行</h2>
+  <form method="post" action="/projects/{{ project.id }}/runs" class="inline-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>幂等键<input name="idempotency_key" required maxlength="200" placeholder="例如 run-20260926-01"></label>
+    <button type="submit">发起 Mock 运行</button>
+  </form>
+</section>
+<section>
+  <h2>运行历史</h2>
+  {% if runs %}<div class="cards">{% for run in runs %}<a class="card link-card" href="/runs/{{ run.id }}"><h3>{{ run.status }}</h3><p>{{ run.initiated_at }} · {{ run.completed_count }}/{{ run.planned_count }} 题</p><p class="muted">{{ 'Mock 观测' if run.is_mock else '外部观测' }}</p></a>{% endfor %}</div>{% else %}<p class="empty">还没有运行记录。</p>{% endif %}
+</section>
+{% endblock %}

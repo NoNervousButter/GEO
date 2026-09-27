@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}登录 · GEO V0{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>本机登录</h1>
+  <p class="muted">单操作者本地访问。当前页面仅支持离线 Mock 观测。</p>
+  <form method="post" action="/login">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="password">访问口令</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit">登录</button>
+  </form>
+</section>
+{% endblock %}

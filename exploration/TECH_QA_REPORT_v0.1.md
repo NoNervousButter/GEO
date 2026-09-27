@@ -1,124 +1,74 @@
-# V0 本地原型独立复验报告 v0.1
+# V0 本地技术独立复验报告 v0.1
 
-日期：2026-09-22  
-复验角色：product_testing / technical QA  
-范围：`exploration/migrations/001_initial.sql`、`exploration/validate_model.py` 及独立对抗脚本 `exploration/qa_adversarial.py`
+日期：2026-09-25
+复验角色：product_testing / technical QA
+复验基线：`migrations/001_initial.sql`、`app/db.py`、`app/model.py`、`app/testing.py`、`tests/`、`scripts/run_tests.py`
 
-## 1. 结论分层
+## 1. 结论
 
-本地验证：**Passed（基线场景）+ Failed（对抗场景发现缺陷）**。
+本轮冻结后的本地技术回归：**Passed**。
 
-- `python .\exploration\validate_model.py` 实际通过：`PASS: 10 local model checks completed (no network calls, no external credentials).`
-- `python .\exploration\qa_adversarial.py` 实际发现 6 项模型/服务边界问题，详见第 2 节。
-- 对抗脚本没有修改迁移或业务代码；它使用临时 SQLite 数据库，故障样例只在临时数据中产生。
-- 未执行真实平台调用、没有凭据、没有费用，因此真实数据获取、真实证据可审查性、真实计费与平台重试语义均为 **Blocked / 未验证**。
-- 本地验证只覆盖持久化、状态、快照、判断版本和恢复语义；不能替代完整 UI 验收，也不表示 P-09 访问保护已实现。
+- 正式测试共 9 项：`tests/test_independent.py` 5 项，`tests/test_model.py` 4 项。
+- `python scripts/run_tests.py`：9/9 通过，退出码 0。
+- `python -m unittest discover -s tests -v`：9/9 通过，退出码 0。
+- `python -O scripts/run_tests.py`：9/9 通过，退出码 0。
+- 历史兼容入口普通模式与 `-O` 均通过：形式验证入口执行正式 9 项；对抗入口 4/4 组通过。
 
-## 2. 缺陷
+上述命令均使用临时 SQLite 数据库，不访问网络、不读取凭据、不产生平台费用。正式测试使用 `unittest` 断言，不依赖会被 `python -O` 移除的裸 `assert`。
 
-### QA-AGG-01：聚合未校验不可变计划数
+这份结论只覆盖本地持久化和业务规则 helper。它不代表完整 Web/UI、真实 Custom API、豆包 App/Web、费用/许可、worker 部署或访问控制已经通过。
 
-严重程度：高。  
-影响：P-03、P-06；AC-05、AC-14；INV-04。
+## 2. 实际执行记录
 
-前置条件：创建一条 `planned_question_count = 2` 的运行，运行项只物化 1 条（模拟计划集持久化不完整或迁移/服务错误）。
+| 命令 | 实际结果 |
+| --- | --- |
+| `python scripts/run_tests.py` | 9/9，退出码 0 |
+| `python -m unittest discover -s tests -v` | 9/9，退出码 0 |
+| `python -O scripts/run_tests.py` | 9/9，退出码 0 |
+| `python .\exploration\validate_model.py` | 正式 9 项通过，退出码 0 |
+| `python .\exploration\qa_adversarial.py` | 4/4 对抗组通过，退出码 0 |
+| `python -O .\exploration\validate_model.py` | 正式 9 项通过，退出码 0 |
+| `python -O .\exploration\qa_adversarial.py` | 4/4 对抗组通过，退出码 0 |
+| 临时故意失败测试 + `python scripts/run_tests.py` | 预期退出码 1；随后已删除临时文件 |
+| 临时空测试目录调用 runner | 输出 `No tests discovered`，预期结果码 2 |
 
-复现步骤：
+历史入口现在只作为兼容命令：`exploration/validate_model.py` 转调 `app.legacy_validation`，后者运行正式 `tests/`；唯一 schema 是 `migrations/001_initial.sql`。`exploration/qa_adversarial.py` 保留 4 组独立对抗夹具，并调用 `app.model` 的实际 helper，不维护旧 schema 副本。
 
-1. 初始化迁移并调用 `seed_configuration`、`start_run`、`claim_run`。
-2. 删除第二条尚未产生子记录的 `run_items`。
-3. 对剩余一题写入 `CAPTURED_REVIEWABLE`。
-4. 查询 `v_run_aggregate`。
+## 3. 正式测试覆盖
 
-预期结果：计划题数为 2 而实际只存在 1 条时，不能得到成功终态；应拒绝终结或明确计划不完整。
+`tests/test_independent.py` 覆盖：
 
-实际结果：`runs.planned_question_count = 2`，视图返回 `planned_count = 1, reviewable_count = 1, expected_terminal_status = 'SUCCESS'`。视图使用 `count(ri.id)`，没有核对 `runs.planned_question_count`。
+- 计划题数与实际题数不一致时聚合保持不可终结；跨问题版本和跨请求尝试的关联写入被拒绝。
+- 运行快照不可改写；判断版本历史不可更新或删除。
+- 两个真实 SQLite 连接并发调用 `start_run` 时只返回同一运行并保留一条记录。
+- CR-01 逐题资格：行动后基线实质判断修订只使对应题失格；当前证据失效阻止该题闭环且不改写历史采集终态；行动前启动和未完成复测均失格。
+- SQLite WAL 初始化失败时，已创建的连接被关闭，避免连接泄漏。
 
-验证证据：`python .\exploration\qa_adversarial.py` 输出 `FINDING HIGH QA-AGG-01`。建议开发修正聚合 SQL 或在服务事务中增加不可变计划集完整性检查，并补充缺题对抗测试。
+`tests/test_model.py` 覆盖：
 
-### QA-LINK-01：运行项允许跨问题版本引用
+- 单连接幂等、UUID 运行标识、快照和成功/部分成功聚合。
+- 陈旧 worker 的 lease 与心跳/写入保护。
+- 只有当前可审查证据允许确定人工判断。
+- 中断恢复把未知请求标记为 abandoned/failed，把未发起题标记为 not executed。
 
-严重程度：高。  
-影响：P-02、P-04、P-06；AC-01、AC-08；INV-02。
+## 4. 对抗入口结果
 
-前置条件：同一项目存在 `question_1` 与 `question_2` 及其版本。
+`qa_adversarial.py` 的 4 组实际结果均为 PASS：
 
-复现步骤：将一条 `run_items.question_id = 'question_1'` 的记录直接更新为 `question_version_id = 'question_version_2_1'`。
+1. 完整计划集合参与聚合，不完整集合不能成功终结。
+2. 运行项、问题版本、证据、请求尝试、运行快照和判断历史的归属及追加保护。
+3. 两个真实 SQLite 连接调用实际 `start_run` helper 的并发幂等。
+4. CR-01 合格题、行动后实质修订、证据失效、行动时序、未结束复测和未执行行动。
 
-预期结果：数据库或服务事务拒绝问题与问题版本不属于同一稳定问题的记录。
+## 5. 结论边界与剩余风险
 
-实际结果：更新成功，外键只分别验证两个 ID 存在，未验证二者的归属关系。历史问题快照的谱系可能被错误拼接。
+本地回归已覆盖当前技术基线中可由模型 helper 和 SQLite schema 验证的规则，最终状态为 **Passed**。没有发现需要返回开发修复的本地缺陷。
 
-验证证据：对抗脚本输出 `FINDING HIGH QA-LINK-01`。建议使用复合外键（例如在问题版本上保留 `(question_id, id)` 关系）或在同一事务中强制校验，并覆盖跨问题版本写入测试。
+以下属于产品实现或外部能力范围，未纳入本轮本地回归，因此保持未验证：
 
-### QA-LINK-02：证据允许跨请求尝试引用
+- Web 页面、表单校验、关键页面状态和完整浏览器流程。
+- 官方联网问答 Agent Collab API 的真实响应、SSE 字段、费用、限流、请求幂等和证据许可。
+- 浙江省宁波市慈溪市真实采集与豆包消费端等价性。
+- 单 worker 部署、认证、CSRF、ACL、备份恢复和真实凭据隔离。
 
-严重程度：高。  
-影响：P-04、P-05、P-08；AC-06～AC-08、AC-13；INV-01/02。
-
-前置条件：同一运行有两个问题结果及各自的 request attempt。
-
-复现步骤：为 `run_item_1` 插入 `evidence_artifacts`，但把 `attempt_id` 填为 `run_item_2` 的请求尝试 ID。
-
-预期结果：证据必须引用同一问题结果所属的请求尝试；跨题引用应被拒绝。
-
-实际结果：插入成功。`evidence_artifacts.run_item_id` 与 `request_attempts.run_item_id` 没有复合关联约束，证据到外部请求的回溯链可被写错。
-
-验证证据：对抗脚本输出 `FINDING HIGH QA-LINK-02`。建议增加复合外键或服务事务校验，并在证据审查/比较前再次验证关联完整性。
-
-### QA-HIST-01：运行快照可直接改写
-
-严重程度：中。  
-影响：P-04、P-06；AC-01、AC-08；INV-02、INV-06。
-
-复现步骤：创建运行后直接执行 `UPDATE runs SET project_snapshot_json = ...`。
-
-预期结果：已发起运行的项目、服务对象和范围快照不可改写；配置编辑只影响后续运行。
-
-实际结果：更新成功，迁移未提供不可变触发器或其他 DB 级保护。当前本地 helper 没有执行该更新，但数据库层本身允许。
-
-验证证据：对抗脚本输出 `FINDING MEDIUM QA-HIST-01`。建议由服务层禁止已发起运行快照 UPDATE，并以事务测试覆盖；如数据库是唯一可信边界，再评估只追加触发器。
-
-### QA-HIST-02：判断历史不是数据库级追加只读
-
-严重程度：中。  
-影响：P-05、P-08；AC-07、AC-09、AC-11、AC-13；INV-07/08。
-
-复现步骤：创建判断版本后直接更新其 `reason`；在没有比较记录引用时直接删除该版本。
-
-预期结果：每次人工判断/修订保留原始版本，说明性和实质性变化通过新版本追加。
-
-实际结果：更新成功；未被外键引用的判断版本也可删除。当前 helper 采用追加方式，但迁移没有防止绕过 service 的改写/删除。
-
-验证证据：对抗脚本输出 `FINDING MEDIUM QA-HIST-02`。建议服务接口只允许 INSERT 新版本，并补充 UPDATE/DELETE 拒绝或等价事务测试；不能以当前 helper 的良好调用方式代替边界保护。
-
-### QA-IDEMP-01：双连接幂等竞态的失败调用未映射为既有运行
-
-严重程度：中。  
-影响：P-03；AC-03、AC-14；INV-03/05。
-
-前置条件：两个真实 SQLite 连接同时以同一 `project_id + idempotency_key` 执行“先查后插入”。
-
-复现步骤：两个线程在读取不存在后同时提交相同幂等键。
-
-预期结果：最终仅有一个运行；两个调用方都得到同一运行或明确的幂等结果。若外部请求结果未知，不能因数据库竞态盲目重发。
-
-实际结果：最终只有一条运行，但失败连接收到 `sqlite3.OperationalError: database is locked`，没有被 helper 映射为已有运行。对抗脚本输出 `FINDING MEDIUM QA-IDEMP-01`。
-
-边界说明：本结果不证明外部请求 exactly-once，也不声称一定会重复收费；外部计费和重试行为必须以平台证据为准。需要保证同一次产品动作防重、未知结果不盲目重发，并对成本不确定状态可解释。
-
-## 3. 已通过的本地范围
-
-基线脚本实际覆盖并通过：同动作幂等的单连接路径、单项目活动运行、快照不被正常配置编辑覆盖、成功/部分成功/失败聚合样例、证据可用性与确定判断约束、首次确定性判断与实质修订时间、CR-01 时间字段可查询、比较引用判断版本、证据过期不改采集状态、中断恢复和 SQLite 外键/完整性检查。
-
-这些通过项依赖当前 helper 的正常调用路径；第 2 节对抗结果说明其中若干保证尚未形成数据库级或服务边界级防护。
-
-## 4. 未实施或未验证项
-
-- 没有产品 UI；未据此判定 UI 功能通过或失败。
-- 没有真实平台访问、地区“慈溪”实测、豆包返回样例、许可/价格/配额或真实证据保留验证。
-- 没有真实外部请求的重试/计费故障注入；QA-IDEMP-01 只验证本地多连接竞态。
-- P-09 的访问保护、凭据管理、备份恢复和部署边界尚未在本地原型中实现或验证。
-- 本地模拟数据不得用于证明平台能力或正式监测闭环。
-
-修复上述缺陷后，应重新运行基线脚本和对抗脚本，并针对修复点追加回归；真实平台验证仍需按探索计划阶段 A/B/C 闸门单独记录。
+这些限制不会降低本轮本地测试结论，但在对应功能或真实试测开始前不能标记为通过。

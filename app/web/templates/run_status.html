@@ -1,0 +1,6 @@
+<div class="status-row"><strong>运行状态：{{ run.status }}</strong><span>{{ run.completed_count }}/{{ run.planned_count }} 题</span></div>
+{% if run.finished_at %}<p class="muted">结束：{{ run.finished_at }}</p>{% endif %}
+{% if run.snapshot %}<details><summary>本次运行配置快照</summary><dl class="snapshot">{% for key, value in run.snapshot.items() %}<dt>{{ key }}</dt><dd>{{ value }}</dd>{% endfor %}</dl></details>{% endif %}
+<ul class="evidence-list">
+{% for item in run.items %}<li><div><strong>v{{ item.question_version }} · {{ item.question_text }}</strong><span class="state">{{ item.status }}</span></div>{% if item.collected_at %}<p class="muted">采集：{{ item.collected_at }}</p>{% endif %}{% if item.content %}<pre>{{ item.content }}</pre>{% endif %}{% if safe_source_url(item.source_url) %}<a href="{{ safe_source_url(item.source_url) }}" rel="noreferrer">来源</a>{% elif item.source_url %}<p class="muted">来源定位：{{ item.source_url }}</p>{% endif %}{% if item.error_code %}<p class="muted">错误：{{ item.error_code }}</p>{% endif %}{% if item.reason %}<p class="muted">原因：{{ item.reason }}</p>{% endif %}</li>{% else %}<li class="empty">等待题级结果…</li>{% endfor %}
+</ul>

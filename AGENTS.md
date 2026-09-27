@@ -1,5 +1,7 @@
 # AGENTS.md
 
+项目仓库地址：https://github.com/NoNervousButter/GEO
+
 ## 项目背景
 
 本项目是一个面向小型商家与个人服务者的 GEO 工具，目标是帮助用户监测其在 AI 搜索与问答平台中的可见性，并支持后续的结果分析、内容优化与复测。

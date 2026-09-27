@@ -4,6 +4,12 @@ __pycache__/
 
 # Environment
 .env
+.venv/
+
+# Local runtime state (fixtures and source schema remain visible)
+data/*.sqlite3
+data/*.sqlite3-*
+data/local-secret
 
 # OS
 .DS_Store

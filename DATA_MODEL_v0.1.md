@@ -1,12 +1,13 @@
 # V0 数据模型设计 v0.1
 
-日期：2026-09-22  
-状态：阶段 A 工程方案；平台无关部分已完成本地验证，真实采集字段待阶段 B 校准  
-基线：[MVP_PRD_v0.2.md](MVP_PRD_v0.2.md)、[TECH_EXPLORATION_PLAN_v0.1.md](TECH_EXPLORATION_PLAN_v0.1.md)
+日期：2026-09-22
+状态：V0 技术基线的数据模型细化；本地正式测试已通过，真实采集字段和许可边界待阶段 B 校准
+当前技术基线：[TECH_BASELINE.md](TECH_BASELINE.md)
+产品基线：[MVP_PRD_v0.2.md](MVP_PRD_v0.2.md)；探索过程：[TECH_EXPLORATION_PLAN_v0.1.md](TECH_EXPLORATION_PLAN_v0.1.md)
 
 ## 1. 结论
 
-V0 推荐使用一个关系数据库保存配置、不可变运行快照、持久任务状态、问题级采集结果、证据、人工判断版本、实验和比较记录。当前推荐数据库为同机 SQLite；该选择与部署边界见 [TECH_ARCHITECTURE_v0.1.md](TECH_ARCHITECTURE_v0.1.md)。
+V0 采用一个关系数据库保存配置、不可变运行快照、持久任务状态、问题级采集结果、证据、人工判断版本、实验和比较记录。当前采用同机 SQLite；该选择与部署边界见 [TECH_ARCHITECTURE_v0.1.md](TECH_ARCHITECTURE_v0.1.md)。
 
 模型围绕以下约束设计：
 
@@ -18,7 +19,7 @@ V0 推荐使用一个关系数据库保存配置、不可变运行快照、持�
 - 比较记录引用当时的两条判断版本。判断后来改变时，旧比较依据仍可复盘，但当前闭环资格必须重新计算，不能沿用旧结论。
 - 证据当前失效不追溯改变采集终态；失效证据不能支持新的确定判断或当前闭环。
 
-阶段 A 不把豆包消费端、火山方舟 Ark API 或其他路径假定为等价。`provider_key` 与 `access_scope_key` 必须使用不同标识表达不同观测范围；平台返回字段通过适配层映射到通用证据合同。
+用户已确认 V0 的独立观测范围为官方“联网问答 Agent Collab API（Custom 引擎）”，它不等同豆包 App/Web 消费端。该确认只确定观测范围，不代表费用、长期保存许可、真实响应字段或正式部署已获确认。`provider_key` 与 `access_scope_key` 必须使用不同标识表达不同观测范围；平台返回字段通过适配层映射到通用证据合同。
 
 ## 2. ER 图
 
@@ -52,7 +53,9 @@ erDiagram
 
 ## 3. 数据字典
 
-本节列出业务字段；所有主键使用应用生成的 UUID 字符串，所有时间使用 UTC ISO 8601 并以 `Z` 结尾。展示时才转换为 `Asia/Shanghai`。JSON 字段必须是有效 JSON，不能存凭据。
+本节列出业务字段；正式实现的所有主键使用应用生成的 RFC 9562 UUID 字符串（V0 首选 UUIDv4），所有时间使用 UTC ISO 8601 并以 `Z` 结尾。展示时才转换为 `Asia/Shanghai`。JSON 字段必须是有效 JSON，不能存凭据。
+
+验证原型为了让夹具易读，使用 `run_<hex>`、`question_<n>` 等带前缀的 mock ID；它们只是临时 SQLite 验证数据，不是正式 ID 格式，也不能作为 API 或迁移实现的 UUID 约定。
 
 ### 3.1 配置与身份
 
@@ -73,7 +76,7 @@ erDiagram
 | --- | --- | --- |
 | `runs` | `project_id`, `idempotency_key`, `status`, `initiated_at`, `started_at`, `finished_at`, `lease_*`, 三个快照 JSON, `planned_question_count` | 同一项目和发起令牌唯一；同一项目最多一个 `QUEUED/RUNNING` 运行。快照在创建后不可编辑。 |
 | `run_items` | `run_id`, `question_id`, `question_version_id`, `question_text_snapshot`, `collection_status`, `attempt_count`, `collected_at`, `terminal_at`, 错误字段 | 运行受理时为每个计划题一次性创建；同一运行同一稳定问题唯一。所有计划题最终必须进入四个采集终态之一。 |
-| `request_attempts` | `run_item_id`, `attempt_no`, `status`, `started_at`, `finished_at`, `provider_request_id`, 错误、usage、observed cost | 每次实际外部 dispatch 单独记录。阶段 B 前不自动产生第二次尝试；`ABANDONED` 表示进程中断且外部结果未知。 |
+| `request_attempts` | `run_item_id`, `attempt_no`, `status`, `started_at`, `finished_at`, `provider_request_id`, 错误、usage、observed cost | 每次实际外部 dispatch 单独记录。`request_attempts.status=STARTED` 表示请求已开始但结果尚未落库；它不同于 `run_items.collection_status=RUNNING`，后者表示题级采集正在执行。阶段 B 前不自动产生第二次尝试；`ABANDONED` 表示进程中断且外部结果未知。 |
 | `evidence_artifacts` | `storage_mode`, `content_text/locator`, `content_sha256`, `captured_at`, `reviewability_at_capture`, `current_availability`, `expires_at`, `retention_policy_snapshot_json` | 每题最多一个主证据；支持获准的全文、稳定定位或经核验的受限形式。证据从 `AVAILABLE` 变为失效状态不改写 `run_item`。 |
 
 `runs` 的快照最少包含：项目与操作者标识、服务对象正式标识及当时展示名、已确认别名、已确认实体关系、范围版本和所有实际设置。`run_items.question_text_snapshot` 单独保存原问题，避免以后查询依赖当前问题版本。
@@ -140,6 +143,8 @@ PENDING -----------------------> NOT_EXECUTED
 
 比较记录中的 `eligibility_at_assessment` 是审计快照，不是永远有效的真值。再次打开比较时服务层按当前证据可用性和当前判断重算；若依据变化，显示旧记录已过期，并要求新建一次评估。这样既保留历史，也满足 PRD 对当前判断和证据有效性的要求。
 
+验证原型中的 `evaluate_cr01(db, comparison_id)` 已按上述规则实际查询并返回 `run_checks`、逐题 `items`、逐题失败原因、`eligible_question_ids` 和总体 `eligible`。它检查实验已执行、基线/复测成功或部分成功、基线完成早于行动、复测发起晚于行动且完成早于评估、共同题与原文快照、逐题采集时点、两份主证据当前可用、行动前首次确定判断、两条当前确定判断、人工可比、比较引用当前判断，以及基线行动后无实质修订。资格按题计算，至少一题合格才返回总体合格；它不自动写入闭环结论。
+
 ## 6. 约束、索引和幂等
 
 ### 6.1 数据库直接保证
@@ -153,7 +158,7 @@ PENDING -----------------------> NOT_EXECUTED
 
 ### 6.2 服务事务保证
 
-- 运行创建事务先校验服务对象、别名核对状态、已验证范围及至少一个启用问题，再固定所有快照和计划题。
+- 运行创建事务使用短 `BEGIN IMMEDIATE` 写事务，先回查 `project_id + idempotency_key`；同键竞态在获胜事务提交后返回已有运行，不重新创建计划或触发外部请求。随后校验服务对象、别名核对状态、已验证范围及至少一个启用问题，再固定所有快照和计划题。
 - worker 使用短事务认领一个 `QUEUED` 运行并写入随机 `lease_token`；外部请求不在数据库事务内执行。
 - 每次判断修订在同一事务中撤销旧 current 并追加新版本。
 - 运行终结事务读取 `v_run_aggregate.expected_terminal_status`，写入终态和结束时间。
@@ -176,13 +181,13 @@ PENDING -----------------------> NOT_EXECUTED
 
 1. 编辑实体、别名和关系；问题或范围变化时追加版本。
 2. `POST /runs` 携带一次性发起令牌。
-3. 一个事务校验运行前条件、复用同令牌已有运行，或创建 `QUEUED run` 及所有 `PENDING run_item`。
+3. 一个 `BEGIN IMMEDIATE` 事务校验运行前条件、复用同令牌已有运行，或创建 `QUEUED run` 及所有 `PENDING run_item`；同幂等键的双连接竞态返回同一运行 ID，不同令牌仍由单活动运行约束拒绝。
 4. 返回运行 ID；页面轮询当前状态。
 
 ### 7.2 worker 采集和异常收敛
 
 1. worker 用数据库事务认领最早的 `QUEUED` 运行并取得租约。
-2. 每题 dispatch 前写 `RUNNING request_attempt`；收到结果后先持久化原始/定位证据和元数据，再终结 attempt 与 run item。
+2. 每题 dispatch 前写 `request_attempts.status=STARTED`，同时将题置为 `run_items.collection_status=RUNNING`；收到结果后先持久化原始/定位证据和元数据，再终结 attempt 与 run item。
 3. 若进程在 dispatch 后、结果落库前退出，恢复器将该 attempt 标为 `ABANDONED/OUTCOME_UNKNOWN`、题标为 `FAILED`，尚未发起题标为 `NOT_EXECUTED`，然后聚合运行。
 4. 在平台幂等与计费语义未核验前不自动重发未知请求；操作者明确发起新运行。
 
@@ -203,7 +208,7 @@ PENDING -----------------------> NOT_EXECUTED
 
 ## 8. 迁移和备份方式
 
-- [001_initial.sql](exploration/migrations/001_initial.sql) 是阶段 A 可执行验证迁移，也是生产 Alembic 模型的字段与约束基准；正式实现时转换为 Alembic revision，禁止应用启动时隐式改表。
+- [001_initial.sql](migrations/001_initial.sql) 是当前唯一可执行 schema，也是生产 Alembic 模型的字段与约束基准；正式实现时转换为 Alembic revision，禁止应用启动时隐式改表。
 - `schema_migrations` 记录验证库版本。正式应用由 Alembic 维护版本表；每次迁移前先做一致备份，迁移失败整次回滚。
 - SQLite 使用 WAL 时不能在运行中只复制主 `.db` 文件；正式备份调用 SQLite online backup API 生成一致快照。数据库只放同机本地磁盘，不放网络共享目录。
 - 需要还原时停止 Web/worker 写入，将备份恢复到新路径，执行 `foreign_key_check`、`integrity_check` 和 schema revision 检查后再切换；原库保留至验收完成。
@@ -220,7 +225,7 @@ PENDING -----------------------> NOT_EXECUTED
 | P-06 | 项目时间索引和不可变运行/题快照。 |
 | P-07 | `experiments` 强制区分计划与实际执行。 |
 | P-08、AC-10～13 | 比较引用两次运行、共同题和当时判断版本；CR-01 服务查询。 |
-| P-09、AC-15 | 数据层不存凭据；访问、文件 ACL 与备份保护见架构文档，仍待用户确认。 |
+| P-09、AC-15 | 数据层不存凭据；访问、文件 ACL 与备份保护见架构文档，属于已确认架构中的后续实现与部署验证项。 |
 | AC-16 | 功能状态来自运行/证据表；真实闭环来自实验/比较，分开报告。 |
 
 ## 10. 已验证边界与未决项
