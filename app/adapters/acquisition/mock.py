@@ -35,20 +35,25 @@ class MockAdapter:
         *,
         outcomes: Mapping[str, str] | None = None,
         delay_seconds: float = 0.0,
+        delay_by_question: Mapping[str, float] | None = None,
         default_outcome: str = "reviewable",
     ) -> None:
         if delay_seconds < 0:
             raise ValueError("delay_seconds must be non-negative")
+        if any(delay < 0 for delay in (delay_by_question or {}).values()):
+            raise ValueError("question delay must be non-negative")
         if default_outcome not in {"reviewable", "unreviewable", "failure"}:
             raise ValueError("invalid default outcome")
         self.outcomes = dict(outcomes or {})
         self.delay_seconds = delay_seconds
+        self.delay_by_question = dict(delay_by_question or {})
         self.default_outcome = default_outcome
 
     def collect(self, *, scope: Mapping[str, object], question_id: str, question_text: str) -> CollectionResult:
         del scope
-        if self.delay_seconds:
-            time.sleep(self.delay_seconds)
+        delay = self.delay_by_question.get(question_id, self.delay_seconds)
+        if delay:
+            time.sleep(delay)
         outcome = self.outcomes.get(question_id, self.default_outcome)
         if outcome == "failure":
             raise RuntimeError("mock acquisition failure")

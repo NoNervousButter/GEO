@@ -140,7 +140,7 @@ class ProjectService:
                         project_id=project.id,
                         from_entity_id=entity.id,
                         to_entity_id=institution.id,
-                        relationship_type=(relationship.strip() if relationship and relationship.strip() else "TEACHES_AT"),
+                        relationship_type=relationship.strip() if relationship and relationship.strip() else "TEACHES_AT",
                         description=None,
                         verification_status="PENDING",
                         verified_at=None,
@@ -169,7 +169,11 @@ class ProjectService:
         *,
         name: str | None = None,
         subject_name: str | None = None,
+        formal_identifier: str | None = None,
         location: str | None = None,
+        institution_name: str | None = None,
+        institution_identifier: str | None = None,
+        relationship: str | None = None,
         alias_status: str | None = None,
         alias_text: str | None = None,
     ) -> ProjectView:
@@ -190,16 +194,75 @@ class ProjectService:
                 if not subject_name.strip():
                     raise ValueError("subject name is required")
                 entity.display_name = subject_name.strip()
+            if formal_identifier is not None:
+                entity.formal_identifier = formal_identifier.strip() or None
             if location is not None:
                 context = json.loads(entity.business_context or "{}")
                 context["location"] = location.strip()
                 entity.business_context = _json(context)
+            if any(value is not None for value in (institution_name, institution_identifier, relationship)):
+                relation = session.scalar(
+                    select(EntityRelationship)
+                    .where(
+                        EntityRelationship.project_id == project.id,
+                        EntityRelationship.from_entity_id == entity.id,
+                        EntityRelationship.verification_status != "REJECTED",
+                    )
+                    .order_by(EntityRelationship.created_at.desc(), EntityRelationship.id.desc())
+                )
+                institution = session.get(Entity, relation.to_entity_id) if relation else None
+                clear_relation = relation is not None and (
+                    (institution_name is not None and not institution_name.strip())
+                    or (relationship is not None and not relationship.strip() and institution_name is not None)
+                )
+                if clear_relation:
+                    relation.verification_status = "REJECTED"
+                    relation.verified_at = now
+                elif institution_name is not None and institution_name.strip():
+                    if relation is None:
+                        institution = Entity(
+                            id=new_id("entity"),
+                            entity_type="ORGANIZATION",
+                            display_name=institution_name.strip(),
+                            formal_identifier=(institution_identifier or "").strip() or None,
+                            business_context=None,
+                            created_at=now,
+                            updated_at=now,
+                        )
+                        session.add(institution)
+                        session.flush()
+                        relation = EntityRelationship(
+                            id=new_id("relationship"),
+                            project_id=project.id,
+                            from_entity_id=entity.id,
+                            to_entity_id=institution.id,
+                            relationship_type=(relationship.strip() if relationship and relationship.strip() else "TEACHES_AT"),
+                            description=None,
+                            verification_status="PENDING",
+                            verified_at=None,
+                            created_at=now,
+                        )
+                        session.add(relation)
+                    else:
+                        if institution is None:
+                            raise ValueError("project institution is missing")
+                        institution.display_name = institution_name.strip()
+                        institution.updated_at = now
+                        if institution_identifier is not None:
+                            institution.formal_identifier = institution_identifier.strip() or None
+                        if relationship is not None and relationship.strip():
+                            relation.relationship_type = relationship.strip()
+                elif relation is not None:
+                    if institution_identifier is not None and institution is not None:
+                        institution.formal_identifier = institution_identifier.strip() or None
+                    if relationship is not None and relationship.strip():
+                        relation.relationship_type = relationship.strip()
             if alias_status is not None:
                 status_map = {"unverified": "PENDING", "none": "CONFIRMED_NONE", "verified": "CONFIRMED_WITH_ALIASES"}
                 mapped = status_map.get(alias_status)
                 if mapped is None:
                     raise ValueError("alias_status is invalid")
-                text = (alias_text or "").strip()
+                text = "" if mapped == "CONFIRMED_NONE" else (alias_text or "").strip()
                 if mapped == "CONFIRMED_WITH_ALIASES" and not text:
                     raise ValueError("verified alias is required")
                 project.alias_review_status = mapped
@@ -228,8 +291,9 @@ class ProjectService:
                 settings = json.loads(current.other_settings_json)
                 if location is not None:
                     settings["location"] = location.strip()
-                settings["alias_review_status"] = project.alias_review_status
-                settings["active_alias"] = alias_text.strip() if alias_text else None
+                if alias_status is not None:
+                    settings["alias_review_status"] = project.alias_review_status
+                    settings["active_alias"] = alias_text.strip() if alias_text else None
                 session.add(MonitorScopeVersion(
                     id=new_id("scope"), project_id=project.id, version_no=current.version_no + 1,
                     provider_key=current.provider_key, access_scope_key=current.access_scope_key,
@@ -335,13 +399,40 @@ class ProjectService:
             "CONFIRMED_WITH_ALIASES": "verified",
         }.get(project.alias_review_status, "unverified")
         subject_type = "teacher" if entity and entity.entity_type == "PERSON" else "institution"
+        organization_name = ""
+        institution_identifier = ""
+        relationship = ""
+        relationship_verification_status = ""
+        if entity:
+            relation = session.scalar(
+                select(EntityRelationship)
+                .where(
+                    EntityRelationship.project_id == project.id,
+                    EntityRelationship.from_entity_id == entity.id,
+                    EntityRelationship.verification_status != "REJECTED",
+                )
+                .order_by(EntityRelationship.created_at.desc(), EntityRelationship.id.desc())
+            )
+            if relation:
+                institution = session.get(Entity, relation.to_entity_id)
+                if institution:
+                    organization_name = institution.display_name
+                    institution_identifier = institution.formal_identifier or ""
+                relationship = relation.relationship_type
+                relationship_verification_status = relation.verification_status
         return ProjectView(
             id=project.id,
             name=project.name,
             subject_type=subject_type,
+            subject_name=entity.display_name if entity else "",
+            formal_identifier=entity.formal_identifier if entity and entity.formal_identifier else "",
             location=location,
             alias_status=alias_status,
             alias_text=alias.alias_text if alias else "",
+            organization_name=organization_name,
+            institution_identifier=institution_identifier,
+            relationship=relationship,
+            relationship_verification_status=relationship_verification_status,
         )
 
 
@@ -396,8 +487,36 @@ class RunService:
                 "id": entity.id,
                 "entity_type": entity.entity_type,
                 "display_name": entity.display_name,
+                "formal_identifier": entity.formal_identifier,
                 "business_context": entity.business_context,
             }
+            relation = session.scalar(
+                select(EntityRelationship)
+                .where(
+                    EntityRelationship.project_id == project.id,
+                    EntityRelationship.from_entity_id == entity.id,
+                    EntityRelationship.verification_status != "REJECTED",
+                )
+                .order_by(EntityRelationship.created_at.desc(), EntityRelationship.id.desc())
+            )
+            if relation is not None:
+                institution = session.get(Entity, relation.to_entity_id)
+                entity_snapshot["institution"] = (
+                    {
+                        "id": institution.id,
+                        "entity_type": institution.entity_type,
+                        "display_name": institution.display_name,
+                        "formal_identifier": institution.formal_identifier,
+                        "business_context": institution.business_context,
+                    }
+                    if institution is not None
+                    else None
+                )
+                entity_snapshot["relationship"] = {
+                    "id": relation.id,
+                    "type": relation.relationship_type,
+                    "verification_status": relation.verification_status,
+                }
             scope_snapshot = {
                 "id": scope.id,
                 "version_no": scope.version_no,
@@ -489,8 +608,23 @@ class RunService:
                     reason=item.error_message or (evidence.limitation_note if evidence else ""),
                     content=evidence.content_text if evidence and evidence.content_text else "",
                     source_url=evidence.locator if evidence and evidence.locator else "",
+                    question_id=item.question_id,
+                    question_version=(
+                        session.scalar(select(QuestionVersion.version_no).where(QuestionVersion.id == item.question_version_id))
+                        or 1
+                    ),
+                    collected_at=item.collected_at or "",
+                    error_code=item.error_code or "",
                 )
             )
+        try:
+            snapshot = {
+                "project": json.loads(run.project_snapshot_json),
+                "service_entity": json.loads(run.service_entity_snapshot_json),
+                "scope": json.loads(run.scope_snapshot_json),
+            }
+        except (TypeError, ValueError):
+            snapshot = None
         return RunView(
             id=run.id,
             project_id=run.project_id,
@@ -500,6 +634,7 @@ class RunService:
             planned_count=run.planned_question_count,
             completed_count=completed,
             items=tuple(evidence_views),
+            snapshot=snapshot,
             is_mock=True,
         )
 

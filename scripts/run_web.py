@@ -1,9 +1,9 @@
 """Start the loopback-only V0 Web process.
 
 The command does not accept secrets as arguments and never prints the secret.
-Use ``--init-secret`` once to create the local operator secret file, then run
-the command without flags.  Database migration is executed before uvicorn is
-started so the Web process never creates an implicit second schema.
+Use ``--init-secret`` and ``--init-db`` explicitly to initialize a new runtime,
+then run the command without flags.  Normal startup only reads an initialized
+runtime and never creates a directory, database, or schema implicitly.
 """
 
 from __future__ import annotations
@@ -32,6 +32,7 @@ sys.path.insert(0, str(ROOT))
 from app.application.services import build_services
 from app.config import Settings
 from app.persistence import create_engine_for, session_factory_for
+from app.runtime import require_current_schema
 from app.web import AuthSettings, create_app
 from app.web.security import InMemorySessionStore, SessionManager
 
@@ -69,7 +70,7 @@ def _protect_path(path: Path, *, directory: bool) -> None:
         raise RuntimeError(f"application path is accessible by other users: {path}")
 
 
-def _prepare_paths(settings: Settings) -> tuple[Path, Path]:
+def _prepare_paths(settings: Settings, *, allow_create: bool = False) -> tuple[Path, Path]:
     data_dir = settings.data_dir.resolve()
     secret_path = settings.secret_file.resolve()
     repo_root = ROOT.resolve()
@@ -81,19 +82,6 @@ def _prepare_paths(settings: Settings) -> tuple[Path, Path]:
         pass
     else:
         raise RuntimeError("data_dir cannot be an ancestor of the repository")
-    created = False
-    if not data_dir.exists():
-        data_dir.mkdir(parents=True)
-        created = True
-    if not data_dir.is_dir():
-        raise RuntimeError("data_dir must be a directory")
-    marker = data_dir / DATA_MARKER
-    if created:
-        marker.write_text(DATA_MARKER_CONTENT, encoding="utf-8")
-    elif not marker.is_file() or marker.read_text(encoding="utf-8") != DATA_MARKER_CONTENT:
-        raise RuntimeError(
-            f"refusing unmarked existing data_dir: {data_dir}; choose a new dedicated directory"
-        )
     if secret_path.parent != data_dir:
         raise RuntimeError("secret_file must be directly inside data_dir")
     try:
@@ -113,6 +101,23 @@ def _prepare_paths(settings: Settings) -> tuple[Path, Path]:
         secret_path.relative_to(data_dir)
     except ValueError as exc:
         raise RuntimeError("secret_file must be inside data_dir") from exc
+    created = False
+    if not data_dir.exists():
+        if not allow_create:
+            raise RuntimeError(
+                f"runtime is not initialized: data directory does not exist: {data_dir}; run --init-db"
+            )
+        data_dir.mkdir(parents=True)
+        created = True
+    if not data_dir.is_dir():
+        raise RuntimeError("data_dir must be a directory")
+    marker = data_dir / DATA_MARKER
+    if created:
+        marker.write_text(DATA_MARKER_CONTENT, encoding="utf-8")
+    elif not marker.is_file() or marker.read_text(encoding="utf-8") != DATA_MARKER_CONTENT:
+        raise RuntimeError(
+            f"refusing unmarked existing data_dir: {data_dir}; choose a new dedicated directory"
+        )
     _protect_path(data_dir, directory=True)
     if secret_path.parent != data_dir:
         _protect_path(secret_path.parent, directory=True)
@@ -154,26 +159,13 @@ def _upgrade_database(settings: Settings) -> None:
 
 
 def _check_database(settings: Settings) -> None:
-    engine = create_engine_for(settings)
-    try:
-        with engine.connect() as connection:
-            version = connection.exec_driver_sql(
-                "SELECT version_num FROM alembic_version LIMIT 1"
-            ).scalar_one_or_none()
-            if version != "0001_initial_schema":
-                raise RuntimeError("database schema is not at the current revision; run --init-db")
-    except Exception as exc:
-        if isinstance(exc, RuntimeError):
-            raise
-        raise RuntimeError("database is not initialized; run --init-db") from exc
-    finally:
-        engine.dispose()
+    require_current_schema(settings)
 
 
 def build_web_app(settings: Settings):
     if settings.bind_host not in LOOPBACK_HOSTS:
         raise RuntimeError("V0 Web must bind to loopback; refusing a public host")
-    _, secret_path = _prepare_paths(settings)
+    _, secret_path = _prepare_paths(settings, allow_create=False)
     _ensure_secret(secret_path)
     _check_database(settings)
     engine = create_engine_for(settings)
@@ -203,11 +195,11 @@ def main(argv: list[str] | None = None) -> int:
     settings = Settings.from_env()
     try:
         if args.init_secret:
-            _, secret_path = _prepare_paths(settings)
+            _, secret_path = _prepare_paths(settings, allow_create=True)
             _ensure_secret(secret_path, initialize=True)
             print(f"Secret file ready: {secret_path}")
         if args.init_db:
-            _prepare_paths(settings)
+            _prepare_paths(settings, allow_create=True)
             _upgrade_database(settings)
             print("Database schema initialized")
         if args.init_secret or args.init_db:

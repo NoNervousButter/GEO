@@ -1,11 +1,11 @@
 # 项目文件结构梳理 v0.1
 
-日期：2026-09-26  
-状态：结构审计稿，待 Main Agent 审查；本文件不改变产品基线、路线图或 AGENTS.md。
+日期：2026-10-05
+状态：结构审计稿；worker/runtime 启动切片已冻结，Web/HTTP 仍由 Main Agent 组织最终独立验收；本文件不改变产品基线、路线图或 AGENTS.md。
 
 ## 1. 结构结论
 
-当前仓库保留可执行的标准库 SQLite 领域规则和 9 项历史回归，并已补齐首个正式 SQLAlchemy/Alembic、application service、离线 mock worker 与最小 FastAPI Web 切片。现有 app/model.py 仍是规则回归依据，不能作为新 ORM/application/worker 链路的替代实现。
+当前仓库保留可执行的标准库 SQLite 领域规则和历史回归，并已补齐首个正式 SQLAlchemy/Alembic、application service、离线 mock worker 与最小 FastAPI Web 切片。`app/runtime.py` 为 Web/worker 可复用的启动路径与 schema 只读校验入口；普通启动不创建缺失目录、空数据库或隐式 schema。现有 app/model.py 仍是规则回归依据，不能作为新 ORM/application/worker 链路的替代实现。
 
 首个开发切片采用纵向方式：从空库迁移开始，经 SQLAlchemy/repository、application 创建项目和问题版本、手动幂等运行、独立 mock worker、证据和运行终态，到最小认证/CSRF 页面查看。mock 只验证本地领域链路，不表示真实 Custom API 已接入，也不表示真实监测 Web 已验收。
 
@@ -39,6 +39,7 @@
     │   ├── domain/              状态、聚合、租约和 CR-01
     │   ├── adapters/acquisition/ adapter contract 和 MockAdapter
     │   ├── worker/              单 worker、认领、心跳、逐题处理和恢复
+    │   ├── runtime.py           启动路径与当前 Alembic schema 的只读校验
     │   ├── web/                 FastAPI、认证、CSRF、Jinja/HTMX
     │   └── config.py
     ├── alembic/
@@ -53,7 +54,10 @@
     │       ├── __init__.py
     │       ├── test_orm_integration.py
     │       ├── test_worker_integration.py
-    │       └── test_web_integration.py
+    │       ├── test_slice_01_qa.py
+    │       ├── test_tdd_slice01.py
+    │       ├── test_tdd_worker_runtime.py
+    │       └── test_web_engineering.py
     └── scripts/
         ├── run_tests.py
         ├── run_web.py
@@ -102,14 +106,25 @@
 
 现状回归继续使用：
 
-    python scripts/run_tests.py
-    python -m unittest discover -s tests -v
+    .venv\Scripts\python.exe scripts/run_tests.py
+    .venv\Scripts\python.exe -m unittest discover -s tests -v
 
 首切片的工程验收入口为：
 
-    python -m unittest tests.integration.test_orm_integration -v
-    python -m unittest tests.integration.test_worker_integration -v
-    python -m unittest tests.integration.test_web_engineering -v
-    python scripts/run_tests.py
+    .venv\Scripts\python.exe -m unittest tests.integration.test_orm_integration -v
+    .venv\Scripts\python.exe -m unittest tests.integration.test_worker_integration -v
+    .venv\Scripts\python.exe -m unittest tests.integration.test_web_engineering -v
+    .venv\Scripts\python.exe -m unittest tests.integration.test_tdd_worker_runtime -v
+    .venv\Scripts\python.exe scripts/run_tests.py
 
-若某个测试模块尚未建立，入口应失败而不是静默通过。验收记录必须区分旧 helper 回归、新 ORM/application/worker/mock 集成和最小 Web/认证检查；mock 通过不能写成真实平台采集通过。
+初始化和启动入口为（PowerShell）：
+
+    $env:GEO_DATA_DIR = (Join-Path (Get-Location) "data-v0")
+    $env:GEO_DATABASE_URL = "sqlite:///" + ((Join-Path $env:GEO_DATA_DIR "geo.sqlite3") -replace '\\','/')
+    $env:GEO_SECRET_FILE = Join-Path $env:GEO_DATA_DIR "local-secret"
+    .venv\Scripts\python.exe scripts/run_web.py --init-secret
+    .venv\Scripts\python.exe scripts/run_web.py --init-db
+    .venv\Scripts\python.exe scripts/run_web.py
+    .venv\Scripts\python.exe scripts/run_worker.py --once
+
+普通 Web 启动要求数据目录 marker、secret、数据库文件和当前 Alembic revision 已存在；worker 启动要求专用数据目录、数据库文件和当前 Alembic revision，worker 不依赖 Web marker。只有 `--init-secret`/`--init-db` 显式允许创建初始化资源。TDD 过程见 `docs/development/TDD_EXECUTION_2026-10-04.md`、`docs/development/TDD_WORKER_CYCLES_2026-10-05.md`；独立 QA 入口和结论见 `docs/testing/TDD_BASELINE_RECHECK_2026-10-05.md`、`docs/testing/TDD_ACCEPTANCE_2026-10-05.md`。验收记录必须区分旧 helper 回归、新 ORM/application/worker/mock 集成和最小 Web/认证检查；mock 通过不能写成真实平台采集通过。

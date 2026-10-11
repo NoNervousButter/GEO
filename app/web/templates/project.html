@@ -1,7 +1,22 @@
 {% extends "base.html" %}
 {% block title %}{{ project.name }} · GEO V0{% endblock %}
 {% block content %}
-<div class="page-heading"><div><a href="/">← 项目</a><h1>{{ project.name }}</h1><p>{{ project.subject_type }}：{{ project.subject_name }} · {{ project.location }} · 别名：{{ project.alias_text or project.alias_status }}</p><p class="muted">机构：{{ project.organization_name or '未单独设置' }}{% if project.relationship %} · 关系：{{ project.relationship }}{% endif %}</p></div><span class="badge mock">Mock</span></div>
+<div class="page-heading"><div><a href="/">← 项目</a><h1>{{ project.name }}</h1><p>{{ project.subject_type }}：{{ project.subject_name }} · {{ project.location }} · 别名：{{ project.alias_text or project.alias_status }}</p><p class="muted">对象标识：{{ project.formal_identifier or '未设置' }} · 机构：{{ project.organization_name or '未单独设置' }}{% if project.institution_identifier %} · 机构标识：{{ project.institution_identifier }}{% endif %}{% if project.relationship %} · 关系：{{ project.relationship }}{% if project.relationship_verification_status == 'PENDING' %}（待核对）{% elif project.relationship_verification_status %}（{{ project.relationship_verification_status }}）{% endif %}{% endif %}</p></div><span class="badge mock">Mock</span></div>
+<section class="card">
+  <h2>编辑项目配置</h2>
+  <form method="post" action="/projects/{{ project.id }}" class="grid-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>项目名称<input name="name" value="{{ project.name }}" maxlength="200"></label>
+    <label>服务对象正式名称<input name="subject_name" value="{{ project.subject_name }}" maxlength="200"></label>
+    <label>服务对象正式标识<input name="formal_identifier" value="{{ project.formal_identifier }}" maxlength="200"></label>
+    <label>所属机构<input name="organization_name" value="{{ project.organization_name }}" maxlength="200"></label>
+    <label>机构正式标识<input name="institution_identifier" value="{{ project.institution_identifier }}" maxlength="200"></label>
+    <label>对象与机构关系<input name="relationship" value="{{ project.relationship }}" maxlength="100"></label>
+    <label>别名状态<select name="alias_status"><option value="unverified"{% if project.alias_status == 'unverified' %} selected{% endif %}>未核对</option><option value="none"{% if project.alias_status == 'none' %} selected{% endif %}>确认无别名</option><option value="verified"{% if project.alias_status == 'verified' %} selected{% endif %}>已确认别名</option></select></label>
+    <label>别名<input name="alias_text" value="{{ project.alias_text }}" maxlength="200"></label>
+    <button type="submit">保存项目配置</button>
+  </form>
+</section>
 <section class="card">
   <h2>新增问题版本</h2>
   <form method="post" action="/projects/{{ project.id }}/questions">
@@ -18,7 +33,7 @@
   <h2>手动运行</h2>
   <form method="post" action="/projects/{{ project.id }}/runs" class="inline-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label>幂等键<input name="idempotency_key" required maxlength="200" placeholder="例如 run-20260926-01"></label>
+    <input type="hidden" name="idempotency_key" value="{{ new_run_token }}">
     <button type="submit">发起 Mock 运行</button>
   </form>
 </section>

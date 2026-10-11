@@ -10,6 +10,7 @@ __pycache__/
 data/*.sqlite3
 data/*.sqlite3-*
 data/local-secret
+data-v0/
 
 # OS
 .DS_Store

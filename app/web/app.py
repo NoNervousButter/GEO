@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import secrets
 from typing import Any, Callable, Protocol
 from urllib.parse import quote, urlparse
 
@@ -23,11 +24,14 @@ class ProjectView:
     name: str
     subject_type: str
     subject_name: str = ""
+    formal_identifier: str = ""
     location: str = ""
     alias_status: str = "未核对"
     alias_text: str = ""
     organization_name: str = ""
+    institution_identifier: str = ""
     relationship: str = ""
+    relationship_verification_status: str = ""
 
 
 @dataclass(frozen=True)
@@ -61,7 +65,7 @@ class RunView:
     planned_count: int = 0
     completed_count: int = 0
     items: tuple[EvidenceView, ...] = ()
-    snapshot: dict[str, str] | None = None
+    snapshot: dict[str, object] | None = None
     is_mock: bool = True
 
     @property
@@ -98,12 +102,16 @@ class WebServices(Protocol):
         name: str,
         subject_type: str,
         subject_name: str,
+        formal_identifier: str,
         location: str,
         alias_status: str,
         alias_text: str,
         organization_name: str,
+        institution_identifier: str,
         relationship: str,
     ) -> ProjectView: ...
+
+    def update_project(self, project_id: str, **kwargs: str) -> ProjectView: ...
 
     def create_question(self, *, project_id: str, text: str) -> QuestionView: ...
 
@@ -308,10 +316,12 @@ def create_app(services: WebServices, auth: AuthSettings) -> FastAPI:
         name: str = Form(""),
         subject_type: str = Form("teacher"),
         subject_name: str = Form(""),
+        formal_identifier: str = Form(""),
         location: str = Form(""),
         alias_status: str = Form("unverified"),
         alias_text: str = Form(""),
         organization_name: str = Form(""),
+        institution_identifier: str = Form(""),
         relationship: str = Form(""),
         csrf_token: str = Form(""),
     ) -> RedirectResponse:
@@ -322,12 +332,48 @@ def create_app(services: WebServices, auth: AuthSettings) -> FastAPI:
                 name=_clean_text(name, field="项目名称", max_length=200),
                 subject_type=subject_type if subject_type in {"teacher", "institution"} else "teacher",
                 subject_name=_clean_text(subject_name, field="服务对象正式名称", max_length=200),
+                formal_identifier=formal_identifier.strip()[:200],
                 location=location.strip()[:200],
                 alias_status=alias_status if alias_status in {"verified", "none", "unverified"} else "unverified",
                 alias_text=alias_text.strip()[:200],
                 organization_name=organization_name.strip()[:200],
+                institution_identifier=institution_identifier.strip()[:200],
                 relationship=relationship.strip()[:100],
             )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return response
+
+    @app.post("/projects/{project_id}", name="update_project")
+    async def update_project(project_id: str, request: Request) -> RedirectResponse:
+        response = _redirect(f"/projects/{quote(project_id, safe='')}")
+        form = await request.form()
+        csrf_token = str(form.get("csrf_token", ""))
+        require_post_security(request, response, csrf_token)
+
+        def optional_field(name: str) -> str | None:
+            return str(form[name]).strip() if name in form else None
+
+        alias_status = str(form["alias_status"]) if "alias_status" in form else None
+        fields = {
+            "name": optional_field("name"),
+            "subject_name": optional_field("subject_name"),
+            "formal_identifier": optional_field("formal_identifier"),
+            "location": optional_field("location"),
+            "institution_name": optional_field("organization_name"),
+            "institution_identifier": optional_field("institution_identifier"),
+            "relationship": optional_field("relationship"),
+            "alias_status": alias_status if alias_status in {"verified", "none", "unverified"} else alias_status,
+            "alias_text": optional_field("alias_text"),
+        }
+        try:
+            if fields["name"] == "":
+                raise ValueError("项目名称不能为空")
+            if fields["subject_name"] == "":
+                raise ValueError("服务对象正式名称不能为空")
+            services.update_project(project_id, **fields)
+        except KeyError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="项目不存在") from exc
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return response
@@ -348,6 +394,7 @@ def create_app(services: WebServices, auth: AuthSettings) -> FastAPI:
                 project=project,
                 questions=services.list_questions(project_id),
                 runs=services.list_runs(project_id),
+                new_run_token=secrets.token_urlsafe(24),
             ),
         )
 
@@ -452,7 +499,7 @@ def create_app(services: WebServices, auth: AuthSettings) -> FastAPI:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="运行不存在")
         return templates.TemplateResponse(
             request=request,
-            name="run_status.html",
+            name="run_status_response.html",
             context={"request": request, "run": run},
         )
 

@@ -3,5 +3,5 @@
 {% block content %}
 <a href="/projects/{{ run.project_id }}">← 返回项目</a>
 <div class="page-heading"><div><h1>运行详情</h1><p class="muted">{{ run.id }} · {{ run.initiated_at }}</p></div><span class="badge mock">{{ 'Mock 观测' if run.is_mock else '外部观测' }}</span></div>
-<section id="run-status" class="card" {% if not run.terminal %}hx-get="/runs/{{ run.id }}/status" hx-trigger="every 2s" hx-swap="innerHTML"{% endif %}>{% include "run_status.html" %}</section>
+<section id="run-status" class="card" {% if not run.terminal %}hx-get="/runs/{{ run.id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>{% include "run_status.html" %}</section>
 {% endblock %}

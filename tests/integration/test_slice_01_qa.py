@@ -7,7 +7,6 @@ Worker process coverage is added once the worker launch contract is frozen.
 
 from __future__ import annotations
 
-import html
 import hashlib
 import json
 import os
@@ -18,6 +17,7 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
 from pathlib import Path
 
 from alembic import command
@@ -35,6 +35,38 @@ from app.web import AuthSettings, create_app
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+class _RenderedProjectCard(HTMLParser):
+    """Observe rendered card text and executable markup at the HTML boundary."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.project_names: list[str] = []
+        self._in_project_name = False
+        self.project_name_executable_tags: list[str] = []
+        self.project_name_executable_attributes: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        if self._in_project_name:
+            if tag.lower() in {"script", "iframe", "object", "embed"}:
+                self.project_name_executable_tags.append(tag.lower())
+            self.project_name_executable_attributes.extend(
+                name
+                for name, value in attrs
+                if name.lower().startswith("on")
+                or (value and value.lower().lstrip().startswith("javascript:"))
+            )
+        if tag.lower() == "h3":
+            self._in_project_name = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "h3":
+            self._in_project_name = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_project_name:
+            self.project_names.append(data)
 
 
 class Slice01FormalBoundaryTests(unittest.TestCase):
@@ -129,6 +161,17 @@ finally:
             text=True,
             timeout=20,
         )
+
+    @staticmethod
+    def _close_process(process: subprocess.Popen[str]) -> None:
+        if process.poll() is None:
+            process.kill()
+        try:
+            process.wait(timeout=5)
+        finally:
+            for stream in (process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
 
     def test_empty_alembic_database_and_formal_service_create_snapshot(self) -> None:
         tables = set(inspect(self.engine).get_table_names())
@@ -256,8 +299,11 @@ finally:
             )
             self.assertEqual(created.status_code, 303)
             page = client.get("/")
-            self.assertIn(html.escape(malicious_name), page.text)
-            self.assertNotIn(malicious_name, page.text)
+            rendered = _RenderedProjectCard()
+            rendered.feed(page.text)
+            self.assertEqual("".join(rendered.project_names), malicious_name)
+            self.assertEqual(rendered.project_name_executable_tags, [])
+            self.assertEqual(rendered.project_name_executable_attributes, [])
 
     def test_actual_worker_process_completes_formal_run(self) -> None:
         project, _question = self._project_with_question()
@@ -320,7 +366,7 @@ finally:
             stderr=subprocess.PIPE,
             text=True,
         )
-        self.addCleanup(lambda: process.kill() if process.poll() is None else None)
+        self.addCleanup(self._close_process, process)
         deadline = time.monotonic() + 8
         running_item = None
         while time.monotonic() < deadline:
@@ -342,8 +388,7 @@ finally:
                         break
             time.sleep(0.05)
         self.assertIsNotNone(running_item, "worker did not persist an in-flight item")
-        process.kill()
-        process.wait(timeout=5)
+        self._close_process(process)
         time.sleep(1.2)
 
         recovered = self._run_worker_process()

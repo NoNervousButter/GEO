@@ -8,11 +8,13 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>项目名称<input name="name" maxlength="200" required></label>
     <label>服务对象正式名称<input name="subject_name" maxlength="200" required></label>
+    <label>服务对象正式标识<input name="formal_identifier" maxlength="200" placeholder="如平台账号或登记标识"></label>
     <label>服务对象
       <select name="subject_type"><option value="teacher">教师/个人服务者</option><option value="institution">机构</option></select>
     </label>
     <label>地区<input name="location" value="浙江省宁波市慈溪市" maxlength="200"></label>
     <label>所属机构（独立记录）<input name="organization_name" maxlength="200" placeholder="可暂不填写"></label>
+    <label>机构正式标识<input name="institution_identifier" maxlength="200" placeholder="可暂不填写"></label>
     <label>对象与机构关系<input name="relationship" maxlength="100" placeholder="例如：授课教师"></label>
     <label>别名状态
       <select name="alias_status"><option value="unverified">未核对</option><option value="none">确认无别名</option><option value="verified">已确认别名</option></select>
@@ -23,6 +25,6 @@
 </section>
 <section>
   <h2>已有项目</h2>
-  {% if projects %}<div class="cards">{% for project in projects %}<a class="card link-card" href="/projects/{{ project.id }}"><h3>{{ project.name }}</h3><p>{{ project.subject_type }}：{{ project.subject_name }} · {{ project.location }}</p><p class="muted">机构：{{ project.organization_name or '未单独设置' }} · 别名：{{ project.alias_text or project.alias_status }}</p></a>{% endfor %}</div>{% else %}<p class="empty">还没有项目。</p>{% endif %}
+  {% if projects %}<div class="cards">{% for project in projects %}<a class="card link-card" href="/projects/{{ project.id }}"><h3>{{ project.name }}</h3><p>{{ project.subject_type }}：{{ project.subject_name }} · {{ project.location }}</p><p class="muted">机构：{{ project.organization_name or '未单独设置' }}{% if project.relationship %} · 关系：{{ project.relationship }}{% if project.relationship_verification_status == 'PENDING' %}（待核对）{% endif %}{% endif %} · 别名：{{ project.alias_text or project.alias_status }}</p></a>{% endfor %}</div>{% else %}<p class="empty">还没有项目。</p>{% endif %}
 </section>
 {% endblock %}
